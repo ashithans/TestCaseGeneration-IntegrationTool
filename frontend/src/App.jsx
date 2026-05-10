@@ -18,6 +18,16 @@ const providerOptions = [
   { value: 'groq', label: 'Groq', models: ['groq-gpt-1.5', 'groq-gpt-2'] }
 ];
 
+const commonIssueTypes = [
+  { id: '1', name: 'Bug' },
+  { id: '2', name: 'Story' },
+  { id: '3', name: 'Task' },
+  { id: '4', name: 'Epic' },
+  { id: '5', name: 'Defect' },
+  { id: '6', name: 'Improvement' },
+  { id: '7', name: 'New Feature' }
+];
+
 function App() {
   const [messages, setMessages] = useState(initialMessages);
   const [input, setInput] = useState('');
@@ -60,6 +70,9 @@ function App() {
   const [defectProjectKey, setDefectProjectKey] = useState('PROJ');
   const [defectIssueType, setDefectIssueType] = useState('Bug');
   const [defectContext, setDefectContext] = useState('');
+  const [issueTypeList, setIssueTypeList] = useState(commonIssueTypes);
+  const [selectedIssueTypeId, setSelectedIssueTypeId] = useState('');
+  const [syncingIssueTypes, setSyncingIssueTypes] = useState(false);
   const [attachedFile, setAttachedFile] = useState(null);
   const [attachedText, setAttachedText] = useState('');
   const fileInputRef = useRef(null);
@@ -409,7 +422,7 @@ function App() {
           jiraEmail: settings.jiraEmail,
           jiraToken: settings.jiraToken,
           projectKey: defectProjectKey.toUpperCase(),
-          issueType: defectIssueType.trim()
+          issueType: selectedIssueTypeId || defectIssueType.trim()
         })
       });
 
@@ -424,6 +437,51 @@ function App() {
       setJiraError(err.message || 'Unable to create defect.');
     } finally {
       setDefectCreating(false);
+    }
+  };
+
+  const fetchIssueTypes = async () => {
+    const projectKey = defectProjectKey.trim().toUpperCase();
+    if (!projectKey) {
+      setJiraError('Enter a project key to sync issue types.');
+      return;
+    }
+
+    if (!settings.jiraDomain || !settings.jiraEmail || !settings.jiraToken) {
+      setJiraError('Jira credentials are required for syncing.');
+      return;
+    }
+
+    setJiraError('');
+    setSyncingIssueTypes(true);
+
+    try {
+      const query = buildJiraFetchParams();
+      const response = await fetch(`http://localhost:4000/api/jira/project/${projectKey}/issue-types?${query}`);
+      
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error || 'Failed to sync issue types.');
+      }
+
+      const data = await response.json();
+      if (Array.isArray(data) && data.length > 0) {
+        setIssueTypeList(data);
+        const bugType = data.find(it => it.name.toLowerCase() === 'bug');
+        if (bugType) {
+          setDefectIssueType(bugType.name);
+          setSelectedIssueTypeId(bugType.id);
+        } else {
+          setDefectIssueType(data[0].name);
+          setSelectedIssueTypeId(data[0].id);
+        }
+        setDefectSuccess('Issue types synced successfully.');
+        setTimeout(() => setDefectSuccess(''), 3000);
+      }
+    } catch (err) {
+      setJiraError(err.message || 'Unable to sync issue types.');
+    } finally {
+      setSyncingIssueTypes(false);
     }
   };
 
@@ -690,7 +748,17 @@ function App() {
                 <div className="defect-form">
                   <div style={{ display: 'flex', gap: '10px' }}>
                     <div className="form-group" style={{ flex: 1 }}>
-                      <label>Project Key</label>
+                      <label style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        Project Key
+                        <button 
+                          type="button" 
+                          onClick={fetchIssueTypes} 
+                          disabled={syncingIssueTypes || !defectProjectKey.trim()}
+                          style={{ padding: '2px 8px', fontSize: '0.75rem', background: '#334155' }}
+                        >
+                          {syncingIssueTypes ? 'Syncing...' : 'Sync Types'}
+                        </button>
+                      </label>
                       <input 
                         type="text" 
                         placeholder="e.g., PROJ" 
@@ -700,12 +768,19 @@ function App() {
                     </div>
                     <div className="form-group" style={{ flex: 1 }}>
                       <label>Issue Type</label>
-                      <input 
-                        type="text" 
-                        placeholder="e.g., Bug" 
-                        value={defectIssueType} 
-                        onChange={(e) => setDefectIssueType(e.target.value)} 
-                      />
+                      <select 
+                        value={selectedIssueTypeId || defectIssueType} 
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          const name = e.target.options[e.target.selectedIndex].text;
+                          setSelectedIssueTypeId(id);
+                          setDefectIssueType(name);
+                        }}
+                      >
+                        {issueTypeList.map(type => (
+                          <option key={type.id} value={type.id}>{type.name}</option>
+                        ))}
+                      </select>
                     </div>
                   </div>
 

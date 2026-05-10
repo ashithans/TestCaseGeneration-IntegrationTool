@@ -138,13 +138,15 @@ ${actualResult || ''}`;
           ]
         },
         issuetype: {
-          name: issueType || "Bug"
+          ...(isNaN(issueType) ? { name: issueType || "Bug" } : { id: issueType })
         },
         priority: {
           name: priority || "Medium"
         }
       }
     };
+
+    console.log('Creating Jira defect with body:', JSON.stringify(body, null, 2));
 
     const response = await fetch(url, {
       method: 'POST',
@@ -159,13 +161,60 @@ ${actualResult || ''}`;
     if (!response.ok) {
       const bodyText = await response.text();
       console.error('Jira API error creating defect:', response.status, bodyText);
-      return res.status(502).json({ error: `Jira API error ${response.status}: ${bodyText}` });
+      let errorMessage = bodyText;
+      try {
+        const parsed = JSON.parse(bodyText);
+        if (parsed.errors) errorMessage = JSON.stringify(parsed.errors);
+        else if (parsed.errorMessages && parsed.errorMessages.length > 0) errorMessage = parsed.errorMessages.join(', ');
+      } catch (e) {
+        // use raw text
+      }
+      return res.status(502).json({ error: `Jira API error ${response.status}: ${errorMessage}` });
     }
 
     const data = await response.json();
     res.json({ success: true, key: data.key, id: data.id });
   } catch (error) {
     console.error('Error creating Jira defect:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.get('/jira/project/:projectKey/issue-types', async (req, res) => {
+  try {
+    const { projectKey } = req.params;
+    const { jiraDomain, jiraEmail, jiraToken } = req.query;
+
+    if (!jiraDomain || !jiraEmail || !jiraToken) {
+      return res.status(400).json({ error: 'Jira credentials required' });
+    }
+
+    const auth = Buffer.from(`${jiraEmail}:${jiraToken}`).toString('base64');
+    const rawDomain = jiraDomain.trim();
+    const domainHost = rawDomain
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/.*$/, '')
+      .replace(/\.atlassian\.net$/i, '');
+    
+    const url = `https://${domainHost}.atlassian.net/rest/api/3/project/${projectKey}`;
+
+    const response = await fetch(url, {
+      headers: {
+        'Authorization': `Basic ${auth}`,
+        'Accept': 'application/json'
+      }
+    });
+
+    if (!response.ok) {
+      const bodyText = await response.text();
+      return res.status(502).json({ error: `Jira API error ${response.status}: ${bodyText}` });
+    }
+
+    const data = await response.json();
+    const issueTypes = data.issueTypes.map(it => ({ id: it.id, name: it.name }));
+    res.json(issueTypes);
+  } catch (error) {
+    console.error('Error fetching Jira issue types:', error);
     res.status(500).json({ error: error.message });
   }
 });
